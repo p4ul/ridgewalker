@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<title>Ridgewalker — pick the ultimate path</title>
+<style>
+  :root{
+    --cream:#f4ead6; --ink:#2c2419; --warm:#e8a55c; --warm2:#d98c3f;
+    --green:#7ea85c; --blue:#5aa0d0; --panel:rgba(30,26,20,0.55);
+    --panel-solid:#211d16; --shadow:0 8px 30px rgba(0,0,0,0.35);
+  }
+  *{margin:0;padding:0;box-sizing:border-box;}
+  html,body{width:100%;height:100%;overflow:hidden;background:#0e1216;
+    font-family:'Segoe UI',-apple-system,BlinkMacSystemFont,system-ui,sans-serif;
+    color:var(--cream);-webkit-font-smoothing:antialiased;user-select:none;cursor:default;
+    overscroll-behavior:none;}
+  #app{position:fixed;inset:0;}
+  /* touch-action:none — without it, touch browsers claim the drag for native
+     pan/pull-to-refresh and fire pointercancel, wiping the half-drawn route */
+  canvas{display:block;touch-action:none;}
+
+  /* Vignette + film grain overlay for cozy diorama depth */
+  #vignette{position:fixed;inset:0;pointer-events:none;z-index:5;
+    box-shadow:inset 0 0 220px 40px rgba(20,14,8,0.55);
+    transition:box-shadow 1.2s ease;}
+  #vignette.night{box-shadow:inset 0 0 260px 70px rgba(6,10,26,0.8);}
+
+  /* ---------- HUD (top-right) ---------- */
+  #hud{position:fixed;top:18px;right:18px;z-index:10;width:230px;
+    display:flex;flex-direction:column;gap:10px;
+    opacity:0;transform:translateY(-8px);transition:opacity .5s,transform .5s;}
+  #hud.show{opacity:1;transform:none;}
+  .stat{background:var(--panel);backdrop-filter:blur(8px);border-radius:12px;
+    padding:9px 12px;box-shadow:var(--shadow);border:1px solid rgba(244,234,214,0.09);}
+  .stat .lab{display:flex;justify-content:space-between;font-size:11px;
+    letter-spacing:.08em;text-transform:uppercase;opacity:.82;margin-bottom:5px;}
+  .bar{height:9px;border-radius:6px;background:rgba(0,0,0,0.3);overflow:hidden;}
+  .bar > span{display:block;height:100%;width:100%;border-radius:6px;
+    transition:width .25s ease, background .4s;}
+  #energyFill{background:linear-gradient(90deg,#c7e07a,#8fc24f);}
+  #warmthFill{background:linear-gradient(90deg,#ffcf87,#ff8f4d);}
+  #meta{display:flex;gap:10px;}
+  #meta .stat{flex:1;text-align:center;}
+  #weatherIcon{font-size:22px;line-height:1;}
+  #weatherName{font-size:11px;opacity:.8;margin-top:2px;text-transform:capitalize;}
+  #progVal{font-size:20px;font-weight:600;}
+  #timeVal{font-size:10px;opacity:.7;text-transform:capitalize;margin-top:2px;}
+
+  /* ---------- Event log (bottom-left) ---------- */
+  #log{position:fixed;bottom:18px;left:18px;z-index:10;width:320px;max-width:44vw;
+    display:flex;flex-direction:column;gap:6px;pointer-events:none;}
+  .logline{background:var(--panel);backdrop-filter:blur(6px);border-radius:9px;
+    padding:7px 12px;font-size:13px;box-shadow:var(--shadow);
+    border-left:3px solid var(--warm);opacity:0;transform:translateX(-14px);
+    animation:logIn .4s forwards;}
+  .logline.good{border-left-color:var(--green);}
+  .logline.bad{border-left-color:#e06b52;}
+  .logline.cool{border-left-color:var(--blue);}
+  .logline .em{font-style:normal;opacity:.65;font-size:11px;margin-right:6px;}
+  @keyframes logIn{to{opacity:1;transform:none;}}
+  @keyframes logOut{to{opacity:0;transform:translateX(-14px);height:0;padding:0;margin:0;}}
+
+  /* ---------- Bottom hint bar ---------- */
+  #hint{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);z-index:10;
+    background:var(--panel);backdrop-filter:blur(8px);padding:9px 20px;border-radius:22px;
+    font-size:13px;letter-spacing:.02em;box-shadow:var(--shadow);pointer-events:none;
+    border:1px solid rgba(244,234,214,0.08);opacity:0;transition:opacity .5s;}
+  #hint.show{opacity:1;}
+  #hint b{color:var(--warm);font-weight:600;}
+
+  /* ---------- Level chip (top-left) ---------- */
+  #levelChip{position:fixed;top:18px;left:18px;z-index:10;
+    background:var(--panel);backdrop-filter:blur(8px);border-radius:12px;
+    padding:8px 14px;box-shadow:var(--shadow);border:1px solid rgba(244,234,214,0.09);
+    opacity:0;transform:translateY(-8px);transition:opacity .5s,transform .5s;}
+  #levelChip.show{opacity:1;transform:none;}
+  #levelChip .lv{font-size:15px;font-weight:700;letter-spacing:.02em;}
+  #levelChip .xp{font-size:10px;opacity:.7;letter-spacing:.06em;text-transform:uppercase;margin-top:3px;}
+  #xpTrack{height:5px;width:130px;border-radius:4px;background:rgba(0,0,0,.3);margin-top:5px;overflow:hidden;}
+  #xpTrack > span{display:block;height:100%;background:linear-gradient(90deg,#e8c07a,#e8a55c);width:0;transition:width .6s;}
+
+  /* ---------- Overlays (title / end) ---------- */
+  .overlay{position:fixed;inset:0;z-index:20;display:flex;align-items:center;justify-content:center;
+    background:radial-gradient(120% 90% at 50% 0%,rgba(20,16,10,0.55),rgba(8,10,14,0.86));
+    backdrop-filter:blur(3px);opacity:0;pointer-events:none;transition:opacity .6s ease;}
+  .overlay.show{opacity:1;pointer-events:auto;}
+  .card{width:min(560px,90vw);background:linear-gradient(180deg,#26211a,#1b1712);
+    border:1px solid rgba(244,234,214,0.1);border-radius:20px;padding:34px 38px;
+    box-shadow:0 30px 80px rgba(0,0,0,0.6);text-align:center;}
+  .kicker{font-size:12px;letter-spacing:.34em;text-transform:uppercase;color:var(--warm);opacity:.9;}
+  h1{font-size:44px;font-weight:800;letter-spacing:-.01em;margin:10px 0 4px;
+    background:linear-gradient(180deg,#fbf2df,#e6c98f);-webkit-background-clip:text;background-clip:text;color:transparent;}
+  .sub{font-size:15px;opacity:.82;line-height:1.55;margin:6px auto 22px;max-width:400px;}
+  .rules{display:flex;flex-direction:column;gap:9px;text-align:left;margin:0 auto 24px;max-width:390px;}
+  .rules .r{display:flex;gap:11px;align-items:center;font-size:14px;opacity:.9;}
+  .rules .n{flex:none;width:24px;height:24px;border-radius:50%;background:rgba(232,165,92,0.16);
+    color:var(--warm);display:grid;place-items:center;font-size:12px;font-weight:700;}
+  .btn{display:inline-flex;align-items:center;gap:9px;cursor:pointer;border:none;
+    font-family:inherit;font-size:16px;font-weight:700;letter-spacing:.02em;color:#2a2013;
+    background:linear-gradient(180deg,#f2c982,#e8a55c);padding:13px 30px;border-radius:14px;
+    box-shadow:0 10px 26px rgba(232,165,92,0.32);transition:transform .15s, box-shadow .15s, filter .15s;}
+  .btn:hover{transform:translateY(-2px);box-shadow:0 14px 32px rgba(232,165,92,0.42);filter:brightness(1.04);}
+  .btn:active{transform:translateY(0);}
+  .btn.ghost{background:rgba(244,234,214,0.08);color:var(--cream);box-shadow:none;border:1px solid rgba(244,234,214,0.14);}
+  .btn.ghost:hover{background:rgba(244,234,214,0.14);}
+
+  /* ---------- End screen specifics ---------- */
+  #endStatus{font-size:15px;font-weight:700;letter-spacing:.18em;text-transform:uppercase;}
+  .scoreGrid{display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;margin:22px 0;}
+  .scoreCell{background:rgba(0,0,0,0.24);border-radius:13px;padding:14px 8px;}
+  .scoreCell .v{font-size:26px;font-weight:800;color:#f3e2bf;}
+  .scoreCell .k{font-size:10px;letter-spacing:.14em;text-transform:uppercase;opacity:.65;margin-top:3px;}
+  #xpLine{font-size:13px;opacity:.85;margin-bottom:6px;}
+  #endXpTrack{height:8px;border-radius:5px;background:rgba(0,0,0,.32);overflow:hidden;margin:0 auto 24px;max-width:360px;}
+  #endXpTrack > span{display:block;height:100%;width:0;background:linear-gradient(90deg,#e8c07a,#e8a55c);transition:width 1s ease;}
+  .btnRow{display:flex;gap:12px;justify-content:center;}
+
+  /* ---------- Loading ---------- */
+  #loading{position:fixed;inset:0;z-index:40;display:flex;flex-direction:column;
+    align-items:center;justify-content:center;gap:20px;background:#0e1216;transition:opacity .8s;}
+  #loading.hide{opacity:0;pointer-events:none;}
+  .spinner{width:38px;height:38px;border-radius:50%;border:3px solid rgba(232,165,92,0.2);
+    border-top-color:var(--warm);animation:spin 0.9s linear infinite;}
+  @keyframes spin{to{transform:rotate(360deg);}}
+  #loading .t{font-size:13px;letter-spacing:.3em;text-transform:uppercase;opacity:.6;}
+
+  .flash{position:fixed;inset:0;z-index:15;pointer-events:none;background:#fff;opacity:0;}
+
+  /* ---------- Small screens (phones / short landscape) ---------- */
+  @media (max-width: 760px), (max-height: 520px) {
+    #hud{width:152px;gap:6px;top:10px;right:10px;}
+    .stat{padding:6px 9px;border-radius:9px;}
+    .stat .lab{font-size:9px;margin-bottom:3px;}
+    .bar{height:7px;}
+    #weatherIcon{font-size:15px;}
+    #weatherName{font-size:9px;}
+    #progVal{font-size:14px;}
+    #timeVal{font-size:9px;}
+    #levelChip{top:10px;left:10px;padding:6px 10px;border-radius:9px;}
+    #levelChip .lv{font-size:12px;}
+    #levelChip .xp{font-size:8px;margin-top:2px;}
+    #xpTrack{width:88px;height:4px;margin-top:3px;}
+    #log{width:220px;max-width:58vw;bottom:58px;left:10px;gap:4px;}
+    .logline{font-size:11px;padding:5px 9px;border-radius:7px;}
+    #hint{bottom:10px;font-size:11px;padding:7px 14px;max-width:94vw;text-align:center;}
+    #vignette{box-shadow:inset 0 0 120px 20px rgba(20,14,8,0.5);}
+    #vignette.night{box-shadow:inset 0 0 150px 34px rgba(6,10,26,0.75);}
+    .card{padding:22px 20px;border-radius:16px;width:min(560px,94vw);
+      max-height:92vh;overflow-y:auto;}
+    h1{font-size:29px;}
+    .kicker{font-size:10px;}
+    .sub{font-size:13px;margin-bottom:16px;}
+    .rules{gap:7px;margin-bottom:18px;}
+    .rules .r{font-size:12.5px;}
+    .rules .n{width:20px;height:20px;font-size:10px;}
+    .btn{font-size:14px;padding:11px 22px;border-radius:11px;}
+    .scoreGrid{gap:8px;margin:16px 0;}
+    .scoreCell{padding:10px 6px;border-radius:10px;}
+    .scoreCell .v{font-size:20px;}
+    .scoreCell .k{font-size:8px;}
+    #endStatus{font-size:12px;}
+    .btnRow{gap:8px;flex-wrap:wrap;}
+  }
+</style>
+</head>
+<body>
+  <div id="app"></div>
+  <div id="vignette"></div>
+
+  <!-- HUD -->
+  <div id="levelChip">
+    <div class="lv" id="lvText">Level 1</div>
+    <div class="xp" id="xpText">0 / 100 XP</div>
+    <div id="xpTrack"><span id="xpFill"></span></div>
+  </div>
+
+  <div id="hud">
+    <div class="stat">
+      <div class="lab"><span>Energy</span><span id="energyPct">100%</span></div>
+      <div class="bar"><span id="energyFill"></span></div>
+    </div>
+    <div class="stat">
+      <div class="lab"><span>Warmth</span><span id="warmthPct">100%</span></div>
+      <div class="bar"><span id="warmthFill"></span></div>
+    </div>
+    <div id="meta">
+      <div class="stat">
+        <div id="weatherIcon">☀️</div>
+        <div id="weatherName">clear</div>
+      </div>
+      <div class="stat">
+        <div id="progVal">0%</div>
+        <div id="timeVal">morning</div>
+      </div>
+    </div>
+  </div>
+
+  <div id="log"></div>
+  <div id="hint"></div>
+
+  <!-- Title overlay -->
+  <div class="overlay show" id="titleOverlay">
+    <div class="card">
+      <div class="kicker">Ridgewalker</div>
+      <h1>Pick the ultimate path</h1>
+      <p class="sub">A cozy diorama hiking sim. Draw one continuous route across the mountain —
+        no rewrites. Then watch your hiker face the terrain, weather and fading light.</p>
+      <div class="rules">
+        <div class="r"><div class="n">1</div><div>Press and hold on the glowing <b style="color:#8fc24f">START</b> flag.</div></div>
+        <div class="r"><div class="n">2</div><div>Drag to sketch a freeform trail across the valley.</div></div>
+        <div class="r"><div class="n">3</div><div>Reach the <b style="color:#e8a55c">CAMP</b> to lock your route and begin the journey.</div></div>
+      </div>
+      <button class="btn" id="playBtn">Begin the hike →</button>
+      <p class="sub" id="ctrlHint" style="margin-top:18px;font-size:12px;opacity:.55">
+        Right-drag to rotate the diorama · scroll to zoom</p>
+    </div>
+  </div>
+
+  <!-- End overlay -->
+  <div class="overlay" id="endOverlay">
+    <div class="card">
+      <div class="kicker" id="endStatus">Journey complete</div>
+      <h1 id="endTitle">You reached camp</h1>
+      <p class="sub" id="endMsg"></p>
+      <div class="scoreGrid">
+        <div class="scoreCell"><div class="v" id="scSafety">–</div><div class="k">Safety</div></div>
+        <div class="scoreCell"><div class="v" id="scEff">–</div><div class="k">Efficiency</div></div>
+        <div class="scoreCell"><div class="v" id="scScore">–</div><div class="k">Score</div></div>
+      </div>
+      <div id="xpLine">+0 XP</div>
+      <div id="endXpTrack"><span id="endXpFill"></span></div>
+      <div class="btnRow">
+        <button class="btn" id="nextBtn">Next map →</button>
+        <button class="btn ghost" id="retryBtn">Replay this map</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="flash" id="flash"></div>
+
+  <!-- Loading -->
+  <div id="loading">
+    <div class="spinner"></div>
+    <div class="t">Shaping the mountains…</div>
+  </div>
+
+  <script src="vendor/three.min.js"></script>
+  <script src="game.js"></script>
+</body>
+</html>
